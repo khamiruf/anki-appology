@@ -32,6 +32,13 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+
+# Claude local settings (machine-specific permissions)
+.claude/settings.local.json
+
+# Large seed files (use Git LFS or host separately)
+seed/*.apkg
 
 # typescript
 *.tsbuildinfo

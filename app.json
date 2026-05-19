@@ -13,7 +13,8 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anonymous.anki-appology"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +25,23 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "scheme": "ankiappology",
+    "plugins": [
+      "expo-router",
+      "expo-sqlite"
+    ],
+    "extra": {
+      "seedDecks": [
+        "./seed/Russian_Sentences.apkg",
+        "./seed/Russian_Sentences_Part_2.apkg"
+      ]
+    },
+    "assets": [
+      "./seed/Russian_Sentences.apkg",
+      "./seed/Russian_Sentences_Part_2.apkg"
+    ]
   }
 }
