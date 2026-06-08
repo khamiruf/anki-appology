@@ -1,7 +1,7 @@
 import { Tabs } from 'expo-router';
 import { StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useTheme, fontSize } from '../../src/theme';
+import { useTheme, fontSize, fontFamily } from '../../src/theme';
 
 export default function TabsLayout() {
   const { colors } = useTheme();
@@ -17,7 +17,7 @@ export default function TabsLayout() {
         },
         tabBarLabelStyle: {
           fontSize: fontSize.micro,
-          fontWeight: '600',
+          fontFamily: fontFamily.bodySemiBold,
           letterSpacing: 0.2,
         },
         headerStyle: {
@@ -28,7 +28,7 @@ export default function TabsLayout() {
         },
         headerTitleStyle: {
           fontSize: fontSize.bodyLarge,
-          fontWeight: '700',
+          fontFamily: fontFamily.bodyBold,
           color: colors.text,
           letterSpacing: -0.2,
         },
@@ -60,6 +60,17 @@ export default function TabsLayout() {
           tabBarLabel: 'Import',
           tabBarIcon: ({ color, size }) => (
             <Feather name="download" size={size - 2} color={color} />
+          ),
+          headerShown: false,
+        }}
+      />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          title: 'Settings',
+          tabBarLabel: 'Settings',
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="settings" size={size - 2} color={color} />
           ),
           headerShown: false,
         }}

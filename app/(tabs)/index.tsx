@@ -4,8 +4,9 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useDeckStore } from '../../src/stores/deckStore';
 import type { Deck } from '../../src/types';
-import { useTheme, space, radius, fontSize, lineHeight } from '../../src/theme';
+import { useTheme, space, radius, fontSize, lineHeight, fontFamily } from '../../src/theme';
 import { parseDeckName } from '../../src/utils/deckName';
+import { StaggeredItem } from '../../src/components/StaggeredItem';
 
 export default function TodayScreen() {
   const { decks, loadDecks, deleteDeck } = useDeckStore();
@@ -36,13 +37,13 @@ export default function TodayScreen() {
   const totalNew = dueDecks.reduce((sum, d) => sum + d.newCount, 0);
   const totalReview = dueDecks.reduce((sum, d) => sum + d.dueCount, 0);
 
-  function renderRow({ item }: { item: Deck }) {
+  function renderRow({ item, index }: { item: Deck; index: number }) {
     const due = item.dueCount + item.newCount;
     const { leaf, ancestors } = parseDeckName(item.name);
     return (
-      <View style={s.row}>
+      <StaggeredItem index={index + 1}>
         <TouchableOpacity
-          style={s.rowMain}
+          style={s.row}
           onPress={() => router.push(`/review/${item.id}`)}
           activeOpacity={0.78}
         >
@@ -75,58 +76,50 @@ export default function TodayScreen() {
           </View>
           <Feather name="chevron-right" size={18} color={colors.textFaint} />
         </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => confirmDelete(item)}
-          hitSlop={{ top: 12, left: 12, right: 12, bottom: 12 }}
-          style={s.rowDelete}
-        >
-          <Feather name="trash-2" size={16} color={colors.textFaint} />
-        </TouchableOpacity>
-      </View>
+      </StaggeredItem>
     );
   }
 
   return (
     <View style={s.container}>
-      {/* Hero — today's load */}
-      <View style={s.hero}>
-        {totalDue > 0 ? (
-          <>
-            <Text style={s.heroEyebrow}>Today</Text>
-            <View style={s.heroNumberRow}>
-              <Text style={s.heroCount}>{totalDue}</Text>
-              <View style={s.heroBreakdown}>
+      <View style={s.greeting}>
+        <StaggeredItem index={0}>
+          {totalDue > 0 ? (
+            <View style={s.greetingInner}>
+              <Text style={s.greetingTitle}>
+                {totalDue} {totalDue === 1 ? 'card is' : 'cards are'} waiting
+              </Text>
+              <View style={s.greetingMeta}>
                 {totalNew > 0 && (
-                  <View style={s.breakdownRow}>
+                  <View style={s.metaInline}>
                     <View style={[s.metaDot, { backgroundColor: colors.primary }]} />
-                    <Text style={s.breakdownText}>
-                      {totalNew} <Text style={s.breakdownLabel}>new</Text>
-                    </Text>
+                    <Text style={s.metaText}>{totalNew} new</Text>
                   </View>
                 )}
                 {totalReview > 0 && (
-                  <View style={s.breakdownRow}>
+                  <View style={s.metaInline}>
                     <View style={[s.metaDot, { backgroundColor: colors.warning }]} />
-                    <Text style={s.breakdownText}>
-                      {totalReview} <Text style={s.breakdownLabel}>review</Text>
-                    </Text>
+                    <Text style={s.metaText}>{totalReview} review</Text>
                   </View>
                 )}
+                <Text style={s.metaSeparator}>·</Text>
+                <Text style={s.metaText}>
+                  {dueDecks.length} {dueDecks.length === 1 ? 'deck' : 'decks'}
+                </Text>
               </View>
             </View>
-            <Text style={s.heroLabel}>
-              across {dueDecks.length} {dueDecks.length === 1 ? 'deck' : 'decks'}
-            </Text>
-          </>
-        ) : (
-          <View style={s.heroEmpty}>
-            <View style={s.heroDoneCircle}>
-              <Feather name="check" size={32} color="#FFF" strokeWidth={2.5} />
+          ) : (
+            <View style={s.doneBlock}>
+              <View style={s.doneCircle}>
+                <Feather name="check" size={24} color={colors.onPrimary} strokeWidth={2.5} />
+              </View>
+              <View style={s.doneTextWrap}>
+                <Text style={s.doneTitle}>All caught up</Text>
+                <Text style={s.doneSub}>Come back tomorrow for new cards.</Text>
+              </View>
             </View>
-            <Text style={s.heroDoneText}>All caught up</Text>
-            <Text style={s.heroLabel}>Come back tomorrow for new cards.</Text>
-          </View>
-        )}
+          )}
+        </StaggeredItem>
       </View>
 
       <FlatList
@@ -150,85 +143,71 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: c.bg },
 
-    hero: {
+    greeting: {
       paddingTop: 64,
       paddingBottom: space.xl,
       paddingHorizontal: space.xl,
       backgroundColor: c.surface,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: c.border,
-      gap: space.xs,
     },
-    heroEyebrow: {
-      fontSize: fontSize.caption,
-      fontWeight: '700',
-      letterSpacing: 1.8,
-      textTransform: 'uppercase',
-      color: c.textFaint,
-      marginBottom: space.sm,
+    greetingInner: {
+      gap: space.sm,
     },
-    heroNumberRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: space.lg,
-    },
-    heroCount: {
-      fontSize: fontSize.hero,
-      fontWeight: '800',
+    greetingTitle: {
+      fontSize: fontSize.title,
+      fontFamily: fontFamily.displayMedium,
       color: c.text,
-      lineHeight: fontSize.hero,
-      letterSpacing: -1.5,
-      fontVariant: ['tabular-nums'],
+      letterSpacing: -0.3,
     },
-    heroBreakdown: {
-      paddingBottom: 6,
-      gap: 4,
-    },
-    breakdownRow: {
+    greetingMeta: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: space.md,
+      flexWrap: 'wrap',
     },
-    breakdownText: {
+    metaInline: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    metaText: {
       fontSize: fontSize.small,
-      fontWeight: '600',
-      color: c.text,
-      fontVariant: ['tabular-nums'],
-    },
-    breakdownLabel: {
-      fontWeight: '500',
+      fontFamily: fontFamily.bodyMedium,
       color: c.textMuted,
     },
-    heroLabel: {
-      fontSize: fontSize.body,
-      color: c.textMuted,
-      marginTop: 6,
+    metaSeparator: {
+      fontSize: fontSize.small,
+      color: c.textFaint,
     },
 
-    heroEmpty: {
+    doneBlock: {
+      flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: space.md,
-      gap: 6,
+      gap: space.lg,
+      paddingVertical: space.sm,
     },
-    heroDoneCircle: {
-      width: 72,
-      height: 72,
-      borderRadius: 36,
+    doneCircle: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
       backgroundColor: c.success,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: space.sm,
-      shadowColor: c.success,
-      shadowOpacity: 0.3,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 6 },
-      elevation: 4,
     },
-    heroDoneText: {
-      fontSize: fontSize.title,
-      fontWeight: '700',
+    doneTextWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    doneTitle: {
+      fontSize: fontSize.bodyLarge,
+      fontFamily: fontFamily.displayMedium,
       color: c.text,
-      letterSpacing: -0.2,
+    },
+    doneSub: {
+      fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
+      color: c.textMuted,
     },
 
     list: {
@@ -237,38 +216,25 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     row: {
       flexDirection: 'row',
-      alignItems: 'stretch',
+      alignItems: 'center',
+      paddingHorizontal: space.lg,
+      paddingVertical: space.md + 2,
+      gap: space.md,
       backgroundColor: c.surface,
       borderRadius: radius.md,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
-      overflow: 'hidden',
-    },
-    rowMain: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: space.lg,
-      paddingVertical: space.md,
-      gap: space.md,
-    },
-    rowDelete: {
-      paddingHorizontal: space.md + 2,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderLeftWidth: StyleSheet.hairlineWidth,
-      borderLeftColor: c.border,
     },
     rowLeft: { flex: 1, gap: 4 },
     rowAncestors: {
       fontSize: fontSize.micro,
+      fontFamily: fontFamily.bodyMedium,
       color: c.textFaint,
-      fontWeight: '500',
       letterSpacing: 0.2,
     },
     rowName: {
       fontSize: fontSize.body,
-      fontWeight: '600',
+      fontFamily: fontFamily.bodySemiBold,
       color: c.text,
       letterSpacing: -0.1,
     },
@@ -284,8 +250,8 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     rowMetaText: {
       fontSize: fontSize.caption,
+      fontFamily: fontFamily.bodyMedium,
       color: c.textMuted,
-      fontWeight: '500',
     },
     metaDot: {
       width: 6,
@@ -302,8 +268,8 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
       paddingHorizontal: 10,
     },
     dueChipText: {
-      color: '#FFF',
-      fontWeight: '700',
+      color: c.onPrimary,
+      fontFamily: fontFamily.bodyBold,
       fontSize: fontSize.small,
       fontVariant: ['tabular-nums'],
     },
@@ -313,6 +279,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
       color: c.textFaint,
       marginTop: 40,
       fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
       lineHeight: fontSize.small * lineHeight.normal,
     },
   });

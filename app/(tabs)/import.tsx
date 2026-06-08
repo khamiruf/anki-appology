@@ -15,7 +15,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Feather } from '@expo/vector-icons';
 import { importApkgFromUri, importApkgFromUrl } from '../../src/lib/apkg';
 import { useDeckStore } from '../../src/stores/deckStore';
-import { useTheme, space, radius, fontSize, lineHeight } from '../../src/theme';
+import { useTheme, space, radius, fontSize, lineHeight, fontFamily } from '../../src/theme';
 
 export default function ImportScreen() {
   const [url, setUrl] = useState('');
@@ -118,7 +118,7 @@ export default function ImportScreen() {
           disabled={busy}
           activeOpacity={0.85}
         >
-          <Feather name="upload" size={18} color="#FFF" />
+          <Feather name="upload" size={18} color={colors.onPrimary} />
           <Text style={s.primaryBtnText}>Choose .apkg file</Text>
         </TouchableOpacity>
 
@@ -218,12 +218,13 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     heading: {
       fontSize: fontSize.display,
-      fontWeight: '700',
+      fontFamily: fontFamily.display,
       color: c.text,
       letterSpacing: -0.4,
     },
     sub: {
       fontSize: fontSize.body,
+      fontFamily: fontFamily.body,
       color: c.textMuted,
       lineHeight: fontSize.body * lineHeight.normal,
       maxWidth: 380,
@@ -237,15 +238,10 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
       alignItems: 'center',
       justifyContent: 'center',
       gap: space.sm,
-      shadowColor: c.primary,
-      shadowOpacity: 0.25,
-      shadowRadius: 12,
-      shadowOffset: { width: 0, height: 4 },
-      elevation: 3,
     },
     primaryBtnText: {
-      color: '#FFF',
-      fontWeight: '600',
+      color: c.onPrimary,
+      fontFamily: fontFamily.bodySemiBold,
       fontSize: fontSize.body,
       letterSpacing: 0.1,
     },
@@ -259,7 +255,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     secondaryBtnText: {
       color: c.text,
-      fontWeight: '600',
+      fontFamily: fontFamily.bodySemiBold,
       fontSize: fontSize.body,
     },
     disabled: { opacity: 0.45 },
@@ -271,7 +267,12 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
       marginVertical: space.xs,
     },
     line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: c.border },
-    orText: { color: c.textFaint, fontSize: fontSize.caption, letterSpacing: 0.2 },
+    orText: {
+      color: c.textFaint,
+      fontSize: fontSize.caption,
+      fontFamily: fontFamily.body,
+      letterSpacing: 0.2,
+    },
 
     inputWrap: {
       flexDirection: 'row',
@@ -287,6 +288,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
       flex: 1,
       paddingVertical: space.md + 2,
       fontSize: fontSize.body,
+      fontFamily: fontFamily.body,
       color: c.text,
     },
 
@@ -309,6 +311,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     statusBusyText: {
       fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
       color: c.textMuted,
       fontVariant: ['tabular-nums'],
     },
@@ -324,7 +327,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     statusOkText: {
       color: c.success,
-      fontWeight: '600',
+      fontFamily: fontFamily.bodySemiBold,
       fontSize: fontSize.small,
     },
     statusErr: {
@@ -339,7 +342,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     statusErrText: {
       flex: 1,
       color: c.danger,
-      fontWeight: '500',
+      fontFamily: fontFamily.bodyMedium,
       fontSize: fontSize.small,
       lineHeight: fontSize.small * lineHeight.normal,
     },
@@ -360,13 +363,14 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     dangerTitle: {
       fontSize: fontSize.caption,
-      fontWeight: '700',
+      fontFamily: fontFamily.bodyBold,
       letterSpacing: 1.4,
       textTransform: 'uppercase',
       color: c.textMuted,
     },
     dangerSub: {
       fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
       color: c.textMuted,
       lineHeight: fontSize.small * lineHeight.normal,
     },
@@ -385,7 +389,7 @@ function makeStyles(c: ReturnType<typeof useTheme>['colors']) {
     },
     dangerBtnText: {
       color: c.danger,
-      fontWeight: '600',
+      fontFamily: fontFamily.bodySemiBold,
       fontSize: fontSize.small,
     },
   });
