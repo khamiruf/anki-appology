@@ -13,6 +13,7 @@ import Animated, {
   withTiming,
   interpolate,
   Extrapolation,
+  Easing,
   runOnJS,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -21,7 +22,16 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useReviewStore } from '../../src/stores/reviewStore';
 import type { Rating } from '../../src/types';
-import { useTheme, space, radius, fontSize, lineHeight } from '../../src/theme';
+import {
+  useTheme,
+  space,
+  radius,
+  fontSize,
+  lineHeight,
+  fontFamily,
+  detectScript,
+  scriptTypography,
+} from '../../src/theme';
 
 const { width: W, height: H } = Dimensions.get('window');
 const CARD_W = Math.min(W - 32, 560);
@@ -62,13 +72,12 @@ export default function ReviewScreen() {
   const translateY = useSharedValue(0);
   const flipRotation = useSharedValue(0);
   const cardOpacity = useSharedValue(1);
+  const cardEntranceY = useSharedValue(0);
 
   useEffect(() => {
     if (deckId) loadQueue(deckId);
   }, [deckId]);
 
-  // currentIndex bumped → new card. State already reset in `advance()` before
-  // the bump, so this is a defensive resync only.
   useEffect(() => {
     setFlipped(false);
     setIsFlipped(false);
@@ -85,25 +94,30 @@ export default function ReviewScreen() {
   const flipCard = useCallback(() => {
     if (flipped) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    flipRotation.value = withSpring(180, { damping: 14, stiffness: 120 });
+    flipRotation.value = withSpring(180, {
+      damping: 20,
+      stiffness: 90,
+      overshootClamping: true,
+    });
     setFlipped(true);
     setIsFlipped(true);
   }, [flipped]);
 
   function advance(rating: Rating) {
-    // Card is now off-screen at end of withTiming. Reset transforms and flip
-    // BEFORE the new card content renders, then fade the new card in. This
-    // eliminates the brief flash where the new card appeared with the
-    // previous flip rotation + off-screen translate.
     translateX.value = 0;
     translateY.value = 0;
     flipRotation.value = 0;
     cardOpacity.value = 0;
+    cardEntranceY.value = 12;
     setFlipped(false);
     setIsFlipped(false);
 
     rateCard(rating).then(() => {
-      cardOpacity.value = withTiming(1, { duration: 220 });
+      cardOpacity.value = withTiming(1, { duration: 260 });
+      cardEntranceY.value = withTiming(0, {
+        duration: 300,
+        easing: Easing.out(Easing.quad),
+      });
     });
   }
 
@@ -162,7 +176,7 @@ export default function ReviewScreen() {
     opacity: cardOpacity.value,
     transform: [
       { translateX: translateX.value },
-      { translateY: translateY.value },
+      { translateY: translateY.value + cardEntranceY.value },
       {
         rotate: `${interpolate(
           translateX.value,
@@ -202,8 +216,6 @@ export default function ReviewScreen() {
     return { opacity: intensity, backgroundColor: color };
   });
 
-  // Per-direction hint chips. Each chip brightens + scales as the swipe heads
-  // its way, giving continuous affordance instead of flashing at threshold.
   const againHint = useAnimatedStyle(() => {
     const p = Math.min(Math.max(0, -translateX.value / SWIPE_THRESHOLD), 1);
     return { opacity: 0.4 + p * 0.6, transform: [{ scale: 1 + p * 0.15 }] };
@@ -228,11 +240,11 @@ export default function ReviewScreen() {
     return (
       <View style={[s.container, s.doneContainer]}>
         <View style={s.doneCircle}>
-          <Feather name="check" size={36} color="#FFF" strokeWidth={2.5} />
+          <Feather name="check" size={32} color={colors.onPrimary} strokeWidth={2.5} />
         </View>
         <Text style={s.doneText}>Session complete</Text>
         <Text style={s.doneSub}>
-          {sessionTotal} {sessionTotal === 1 ? 'card' : 'cards'} reviewed · nicely done
+          {sessionTotal} {sessionTotal === 1 ? 'card' : 'cards'} reviewed
         </Text>
         <TouchableOpacity
           style={s.doneBtn}
@@ -248,6 +260,10 @@ export default function ReviewScreen() {
   if (!card) return null;
 
   const hasBack = card.back && card.back.trim().length > 0;
+  const frontScript = detectScript(card.front);
+  const backScript = hasBack ? detectScript(card.back) : frontScript;
+  const frontTypo = scriptTypography[frontScript];
+  const backTypo = scriptTypography[backScript];
 
   return (
     <View style={s.container}>
@@ -269,18 +285,23 @@ export default function ReviewScreen() {
 
       {/* Card stage */}
       <View style={s.cardArea}>
-        {/* Directional hint chips orbit the card */}
-        {flipped && DIRECTION_HINTS.map(({ rating, icon, pos }) => (
+        {flipped && DIRECTION_HINTS.map(({ rating, icon, pos }) => {
+          const posStyle = pos === 'Left' ? s.hintPosLeft
+            : pos === 'Right' ? s.hintPosRight
+            : pos === 'Top' ? s.hintPosTop
+            : s.hintPosBottom;
+          return (
           <Animated.View
             key={rating}
-            style={[s[`hintPos${pos}` as const], hintStyles[rating]]}
+            style={[posStyle, hintStyles[rating]]}
             pointerEvents="none"
           >
             <View style={[s.hintChip, { backgroundColor: ratingAccents[rating] }]}>
-              <Feather name={icon} size={14} color="#FFF" strokeWidth={2.5} />
+              <Feather name={icon} size={14} color={colors.onPrimary} strokeWidth={2.5} />
             </View>
           </Animated.View>
-        ))}
+          );
+        })}
 
         <GestureDetector gesture={cardGesture}>
           <Animated.View style={[s.cardWrapper, cardStyle]}>
@@ -289,7 +310,17 @@ export default function ReviewScreen() {
             {/* Front face */}
             <Animated.View style={[s.cardFace, frontOpacity]}>
               <Text style={s.cardLabel}>Question</Text>
-              <Text style={s.cardText}>{card.front}</Text>
+              <Text style={[
+                s.cardText,
+                {
+                  fontFamily: frontTypo.fontFamily,
+                  lineHeight: (fontSize.title + 2) * frontTypo.lineHeight,
+                  letterSpacing: frontTypo.letterSpacing,
+                  fontSize: (fontSize.title + 2) * frontTypo.fontSizeScale,
+                },
+              ]}>
+                {card.front}
+              </Text>
               {!flipped && (
                 <View style={s.tapHintRow}>
                   <Feather name="chevron-down" size={14} color={colors.textFaint} />
@@ -302,7 +333,17 @@ export default function ReviewScreen() {
             <Animated.View style={[s.cardFace, backOpacity]}>
               <Text style={s.cardLabel}>Answer</Text>
               {hasBack ? (
-                <Text style={s.cardText}>{card.back}</Text>
+                <Text style={[
+                  s.cardText,
+                  {
+                    fontFamily: backTypo.fontFamily,
+                    lineHeight: (fontSize.title + 2) * backTypo.lineHeight,
+                    letterSpacing: backTypo.letterSpacing,
+                    fontSize: (fontSize.title + 2) * backTypo.fontSizeScale,
+                  },
+                ]}>
+                  {card.back}
+                </Text>
               ) : (
                 <View style={s.emptyBackBlock}>
                   <Feather name="minus" size={20} color={colors.textFaint} />
@@ -315,19 +356,43 @@ export default function ReviewScreen() {
         </GestureDetector>
       </View>
 
-      {/* Rating buttons */}
+      {/* Rating buttons — Good is primary, others are secondary */}
       {flipped && (
         <View style={s.ratingRow}>
-          {(['again', 'hard', 'good', 'easy'] as Rating[]).map((r) => (
-            <TouchableOpacity
-              key={r}
-              style={[s.ratingBtn, { backgroundColor: ratingAccents[r] }]}
-              onPress={() => doRate(r)}
-              activeOpacity={0.82}
-            >
-              <Text style={s.ratingBtnText}>{RATING_LABELS[r]}</Text>
-            </TouchableOpacity>
-          ))}
+          <TouchableOpacity
+            style={[s.ratingBtn, s.ratingBtnSecondary, { backgroundColor: colors.dangerSoft }]}
+            onPress={() => doRate('again')}
+            activeOpacity={0.82}
+          >
+            <Text style={[s.ratingBtnTextSecondary, { color: colors.again }]}>
+              {RATING_LABELS.again}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.ratingBtn, s.ratingBtnSecondary, { backgroundColor: colors.warningSoft }]}
+            onPress={() => doRate('hard')}
+            activeOpacity={0.82}
+          >
+            <Text style={[s.ratingBtnTextSecondary, { color: colors.hard }]}>
+              {RATING_LABELS.hard}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.ratingBtn, s.ratingBtnPrimary, { backgroundColor: colors.good }]}
+            onPress={() => doRate('good')}
+            activeOpacity={0.82}
+          >
+            <Text style={s.ratingBtnTextPrimary}>{RATING_LABELS.good}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.ratingBtn, s.ratingBtnSecondary, { backgroundColor: colors.primarySoft }]}
+            onPress={() => doRate('easy')}
+            activeOpacity={0.82}
+          >
+            <Text style={[s.ratingBtnTextSecondary, { color: colors.easy }]}>
+              {RATING_LABELS.easy}
+            </Text>
+          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -340,27 +405,23 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
 
     doneContainer: { alignItems: 'center', justifyContent: 'center', gap: space.md, padding: space.xl },
     doneCircle: {
-      width: 88,
-      height: 88,
-      borderRadius: 44,
+      width: 80,
+      height: 80,
+      borderRadius: 40,
       backgroundColor: c.success,
       alignItems: 'center',
       justifyContent: 'center',
       marginBottom: space.sm,
-      shadowColor: c.success,
-      shadowOpacity: 0.35,
-      shadowRadius: 22,
-      shadowOffset: { width: 0, height: 10 },
-      elevation: 6,
     },
     doneText: {
       fontSize: fontSize.display,
-      fontWeight: '700',
+      fontFamily: fontFamily.displayMedium,
       color: c.text,
       letterSpacing: -0.4,
     },
     doneSub: {
       fontSize: fontSize.body,
+      fontFamily: fontFamily.body,
       color: c.textMuted,
       textAlign: 'center',
       maxWidth: 320,
@@ -373,7 +434,11 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
       paddingHorizontal: space.xxl,
       paddingVertical: space.md + 2,
     },
-    doneBtnText: { color: '#FFF', fontWeight: '600', fontSize: fontSize.body },
+    doneBtnText: {
+      color: c.onPrimary,
+      fontFamily: fontFamily.bodySemiBold,
+      fontSize: fontSize.body,
+    },
 
     header: {
       flexDirection: 'row',
@@ -396,13 +461,13 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
     progressFill: { height: '100%', backgroundColor: c.primary, borderRadius: radius.pill },
     progressText: {
       fontSize: fontSize.small,
-      fontWeight: '600',
+      fontFamily: fontFamily.bodySemiBold,
       color: c.text,
       minWidth: 40,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
     },
-    progressTextMuted: { color: c.textFaint, fontWeight: '500' },
+    progressTextMuted: { color: c.textFaint, fontFamily: fontFamily.body },
 
     cardArea: {
       flex: 1,
@@ -414,7 +479,7 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
       width: CARD_W,
       height: CARD_H,
       borderRadius: radius.xl,
-      backgroundColor: c.surface,
+      backgroundColor: c.cardBg,
       shadowColor: c.shadow,
       shadowOffset: { width: 0, height: 12 },
       shadowOpacity: 1,
@@ -435,14 +500,14 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
     },
     cardLabel: {
       fontSize: fontSize.micro,
-      fontWeight: '700',
+      fontFamily: fontFamily.bodySemiBold,
       letterSpacing: 1.8,
       color: c.textFaint,
       textTransform: 'uppercase',
     },
     cardText: {
       fontSize: fontSize.title + 2,
-      fontWeight: '500',
+      fontFamily: fontFamily.displayRegular,
       color: c.text,
       textAlign: 'center',
       lineHeight: (fontSize.title + 2) * lineHeight.relaxed,
@@ -454,7 +519,11 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
       gap: 6,
       marginTop: space.sm,
     },
-    tapHint: { fontSize: fontSize.small, color: c.textFaint, fontWeight: '500' },
+    tapHint: {
+      fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
+      color: c.textFaint,
+    },
 
     emptyBackBlock: {
       alignItems: 'center',
@@ -463,11 +532,12 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
     },
     emptyBackText: {
       fontSize: fontSize.body,
+      fontFamily: fontFamily.bodyMedium,
       color: c.textMuted,
-      fontWeight: '500',
     },
     emptyBackSub: {
       fontSize: fontSize.small,
+      fontFamily: fontFamily.body,
       color: c.textFaint,
     },
 
@@ -498,19 +568,24 @@ function styles(c: ReturnType<typeof useTheme>['colors']) {
     ratingBtn: {
       flex: 1,
       borderRadius: radius.md,
-      paddingVertical: space.md + 2,
       alignItems: 'center',
-      shadowColor: c.shadow,
-      shadowOpacity: 1,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: 2 },
-      elevation: 2,
     },
-    ratingBtnText: {
-      fontWeight: '700',
+    ratingBtnPrimary: {
+      flex: 1.4,
+      paddingVertical: space.md + 6,
+    },
+    ratingBtnSecondary: {
+      paddingVertical: space.md + 2,
+    },
+    ratingBtnTextPrimary: {
+      fontFamily: fontFamily.bodyBold,
       fontSize: fontSize.body,
-      color: '#FFF',
+      color: c.onPrimary,
       letterSpacing: 0.2,
+    },
+    ratingBtnTextSecondary: {
+      fontFamily: fontFamily.bodySemiBold,
+      fontSize: fontSize.small,
     },
   });
 }

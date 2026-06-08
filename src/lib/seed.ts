@@ -3,8 +3,6 @@ import { Platform } from 'react-native';
 import { getDb } from '../db/migrations';
 import { importApkgFromUri } from './apkg';
 
-// Bundled seed decks. Part_2 is imported eagerly (small, fast).
-// Part_3 is imported in background after app loads.
 const SEED_DECKS = {
   eager: [
     require('../../seed/Russian_Sentences.apkg'),

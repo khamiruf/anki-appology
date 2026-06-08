@@ -1,60 +1,125 @@
 import { useColorScheme } from 'react-native';
 
-// Tint neutrals toward the indigo brand hue. Even a hint of chroma in the
-// "grays" creates subconscious cohesion across surfaces.
-const palette = {
-  light: {
-    bg: '#F7F7FB',
-    surface: '#FFFFFF',
-    surfaceAlt: '#F2F2F8',
-    border: '#E6E6EE',
-    borderStrong: '#D5D5DF',
-    text: '#0F0F1A',
-    textMuted: '#5B5B6E',
-    textFaint: '#9090A2',
-    primary: '#4F46E5',
-    primaryHover: '#4338CA',
-    primarySoft: '#EEF0FF',
-    success: '#16A34A',
-    successSoft: '#E8F7EE',
-    warning: '#D97706',
-    warningSoft: '#FDF2E3',
-    danger: '#DC2626',
-    dangerSoft: '#FDECEC',
-    // Rating button accents (kept stable across themes for muscle memory)
-    again: '#DC2626',
-    hard: '#D97706',
-    good: '#16A34A',
-    easy: '#4F46E5',
-    shadow: 'rgba(15, 15, 26, 0.08)',
+// ---------------------------------------------------------------------------
+// Font families — loaded via expo-font in _layout.tsx
+// Android ignores fontWeight when a named font is loaded, so each weight is
+// its own family name.
+// ---------------------------------------------------------------------------
+
+export const fontFamily = {
+  display: 'Literata_700Bold',
+  displayMedium: 'Literata_600SemiBold',
+  displayRegular: 'Literata_400Regular',
+  body: 'Rubik_400Regular',
+  bodyMedium: 'Rubik_500Medium',
+  bodySemiBold: 'Rubik_600SemiBold',
+  bodyBold: 'Rubik_700Bold',
+} as const;
+
+// ---------------------------------------------------------------------------
+// Script detection — adapt typography for Latin, Cyrillic, and CJK content
+// ---------------------------------------------------------------------------
+
+export type Script = 'latin' | 'cyrillic' | 'cjk';
+
+const CJK_RANGE = /[　-鿿豈-﫿\u{20000}-\u{2FA1F}]/u;
+const CYRILLIC_RANGE = /[Ѐ-ӿԀ-ԯ]/;
+
+export function detectScript(text: string): Script {
+  if (CJK_RANGE.test(text)) return 'cjk';
+  if (CYRILLIC_RANGE.test(text)) return 'cyrillic';
+  return 'latin';
+}
+
+export const scriptTypography: Record<Script, {
+  lineHeight: number;
+  letterSpacing: number;
+  fontSizeScale: number;
+  fontFamily: string;
+}> = {
+  cjk: {
+    lineHeight: 1.65,
+    letterSpacing: 0,
+    fontSizeScale: 0.9,
+    fontFamily: 'System',
   },
-  dark: {
-    bg: '#0E0E14',
-    surface: '#1A1A24',
-    surfaceAlt: '#22222E',
-    border: '#2A2A36',
-    borderStrong: '#363645',
-    text: '#F2F2F7',
-    textMuted: '#9595A6',
-    textFaint: '#6B6B7D',
-    primary: '#7C73F0',
-    primaryHover: '#9089F5',
-    primarySoft: '#241F4D',
-    success: '#4ADE80',
-    successSoft: '#143523',
-    warning: '#F59E0B',
-    warningSoft: '#3A2811',
-    danger: '#F87171',
-    dangerSoft: '#3A1818',
-    again: '#F87171',
-    hard: '#F59E0B',
-    good: '#4ADE80',
-    easy: '#7C73F0',
-    shadow: 'rgba(0, 0, 0, 0.5)',
+  cyrillic: {
+    lineHeight: 1.55,
+    letterSpacing: -0.1,
+    fontSizeScale: 1.0,
+    fontFamily: fontFamily.displayRegular,
+  },
+  latin: {
+    lineHeight: 1.4,
+    letterSpacing: -0.2,
+    fontSizeScale: 1.0,
+    fontFamily: fontFamily.displayRegular,
   },
 };
 
-// 4pt scale. Use semantic names at call sites.
+// ---------------------------------------------------------------------------
+// Color palette — warm neutrals tinted toward forest green brand hue
+// ---------------------------------------------------------------------------
+
+const palette = {
+  light: {
+    bg: '#FAF8F5',
+    surface: '#FFFFFE',
+    surfaceAlt: '#F4F1EC',
+    border: '#E8E4DD',
+    borderStrong: '#D6D1C8',
+    text: '#1A1612',
+    textMuted: '#5C5549',
+    textFaint: '#918980',
+    primary: '#2D6A4F',
+    primaryHover: '#1B4D38',
+    primarySoft: '#E8F5EE',
+    success: '#2D6A4F',
+    successSoft: '#E8F5EE',
+    warning: '#D4840A',
+    warningSoft: '#FDF3E3',
+    danger: '#B83B2E',
+    dangerSoft: '#FCEEED',
+    again: '#B83B2E',
+    hard: '#D4840A',
+    good: '#2D6A4F',
+    easy: '#1B7A5C',
+    shadow: 'rgba(26, 22, 18, 0.08)',
+    onPrimary: '#FAFFF8',
+    cardBg: '#FFFFFE',
+  },
+  dark: {
+    bg: '#151210',
+    surface: '#1F1C18',
+    surfaceAlt: '#28241F',
+    border: '#332E28',
+    borderStrong: '#443D35',
+    text: '#F5F2EE',
+    textMuted: '#A89F94',
+    textFaint: '#736B62',
+    primary: '#52B788',
+    primaryHover: '#6ECFA0',
+    primarySoft: '#1A3328',
+    success: '#52B788',
+    successSoft: '#1A3328',
+    warning: '#F4A930',
+    warningSoft: '#3A2A11',
+    danger: '#E87461',
+    dangerSoft: '#3A1C18',
+    again: '#E87461',
+    hard: '#F4A930',
+    good: '#52B788',
+    easy: '#6ECFA0',
+    shadow: 'rgba(0, 0, 0, 0.45)',
+    onPrimary: '#F0FFF5',
+    cardBg: '#1F1C18',
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Spacing — 4pt scale with semantic names
+// ---------------------------------------------------------------------------
+
 export const space = {
   xs: 4,
   sm: 8,
@@ -73,30 +138,45 @@ export const radius = {
   pill: 999,
 } as const;
 
-// Fixed rem-equivalent scale (app UI, not marketing). 1.25 ratio between
-// adjacent steps for clear hierarchy.
+// ---------------------------------------------------------------------------
+// Typography scale — fixed rem-equivalent, 1.25+ ratio between key steps
+// ---------------------------------------------------------------------------
+
 export const fontSize = {
   micro: 11,
   caption: 12,
-  small: 13,
-  body: 15,
-  bodyLarge: 17,
-  title: 20,
-  display: 26,
+  small: 14,
+  body: 16,
+  bodyLarge: 18,
+  title: 22,
+  display: 28,
   hero: 44,
 } as const;
 
 export const lineHeight = {
   tight: 1.2,
   normal: 1.4,
-  // Cyrillic with diacritics + sentence-length lines want extra room.
   relaxed: 1.55,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Theme hook
+// ---------------------------------------------------------------------------
 
 export type Palette = typeof palette.light;
 export type Scheme = 'light' | 'dark';
 
 export function useTheme(): { colors: Palette; scheme: Scheme } {
-  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const systemScheme = useColorScheme();
+  // Import inline to avoid circular deps
+  const { useThemeStore } = require('./stores/themeStore');
+  const preference = useThemeStore((s: any) => s.preference);
+
+  let scheme: Scheme;
+  if (preference === 'light' || preference === 'dark') {
+    scheme = preference;
+  } else {
+    scheme = systemScheme === 'dark' ? 'dark' : 'light';
+  }
   return { colors: palette[scheme], scheme };
 }

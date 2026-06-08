@@ -100,11 +100,14 @@ async function _import(
         const chunk = notes.slice(i, i + CHUNK);
         await appDb.withTransactionAsync(async () => {
           for (const note of chunk) {
-            const mapping = modelFieldMap[String(note.mid)] ?? { frontIdxs: [0], backIdxs: [1] };
+            const mapping = modelFieldMap[String(note.mid)] ?? { frontIdxs: [0], backIdxs: [1], pronounceIdxs: [] };
             const fields = note.flds.split('\x1f');
-            const front = pickFirstNonEmpty(fields, mapping.frontIdxs);
-            const back = pickFirstNonEmpty(fields, mapping.backIdxs);
+            let front = pickFirstNonEmpty(fields, mapping.frontIdxs);
+            const pron = pickFirstNonEmpty(fields, mapping.pronounceIdxs);
+            if (pron && front) front = front + '\n' + pron;
+            const back = pickAndJoinBack(fields, mapping.backIdxs);
             if (!front && !back) continue;
+            if (back && /^\d+$/.test(back.trim())) continue;
 
             await appDb.runAsync(
               `INSERT OR IGNORE INTO cards
@@ -192,8 +195,8 @@ interface AnkiModel { flds: AnkiModelField[]; tmpls: AnkiModelTemplate[] }
 
 async function buildModelFieldMap(
   importDb: { getFirstAsync<T>(sql: string): Promise<T | null> }
-): Promise<Record<string, { frontIdxs: number[]; backIdxs: number[] }>> {
-  const result: Record<string, { frontIdxs: number[]; backIdxs: number[] }> = {};
+): Promise<Record<string, { frontIdxs: number[]; backIdxs: number[]; pronounceIdxs: number[] }>> {
+  const result: Record<string, { frontIdxs: number[]; backIdxs: number[]; pronounceIdxs: number[] }> = {};
   try {
     const col = await importDb.getFirstAsync<{ models: string }>('SELECT models FROM col LIMIT 1');
     if (!col?.models) return result;
@@ -203,55 +206,148 @@ async function buildModelFieldMap(
       const tmpl = model.tmpls[0];
       if (!tmpl) continue;
 
+      const SKIP_FIELDS = /^(audio|sound|image|img|sid|version|sequence|source|metadata|type of sound|card name)/i;
+      const SKIP_CONTENT_FIELDS = /audio|sound|image|img/i;
+      const isSkippable = (idx: number) =>
+        SKIP_FIELDS.test(fieldNames[idx]) || SKIP_CONTENT_FIELDS.test(fieldNames[idx]);
+
+      // Extract fields referenced in templates (primary source of truth)
+      const tmplFront = allTemplateFieldIdxs(tmpl.qfmt, fieldNames, -1).filter(i => !isSkippable(i));
+      const tmplBackRaw = allTemplateFieldIdxs(tmpl.afmt, fieldNames, -1).filter(i => !isSkippable(i));
+      const tmplBack = tmplBackRaw.filter(i => !tmplFront.includes(i));
+
+      // Detect target-language fields (the language being studied)
+      const targetLangIdx = fieldNames.findIndex((n) =>
+        /^(russian|japanese|chinese|korean|german|french|spanish|arabic|hindi|kanji|hiragana|kana)/i.test(n) ||
+        /accented|sentence[s]?$|^jlab-kanji$|^jlab-hiragana$/i.test(n)
+      );
+
+      // Detect native/explanation fields
+      const nativeLangIdx = fieldNames.findIndex((n) =>
+        /^(english|translation|meaning|definition|gloss|answer)$/i.test(n)
+      );
+
       const frontIdxs: number[] = [];
       const backIdxs: number[] = [];
       const pushFront = (idx: number) => {
-        if (idx !== -1 && !frontIdxs.includes(idx)) frontIdxs.push(idx);
+        if (idx !== -1 && !frontIdxs.includes(idx) && !isSkippable(idx)) frontIdxs.push(idx);
       };
       const pushBack = (idx: number) => {
-        if (idx !== -1 && !backIdxs.includes(idx)) backIdxs.push(idx);
+        if (idx !== -1 && !backIdxs.includes(idx) && !isSkippable(idx)) backIdxs.push(idx);
       };
-      const allMatching = (re: RegExp) =>
-        fieldNames.map((n, i) => (re.test(n) ? i : -1)).filter((i) => i !== -1);
 
-      // Named *front / *back (e.g. llamafront/llamaback, Front, Frente).
-      pushFront(fieldNames.findIndex((n) => /^(front|frente)$/i.test(n)));
-      pushFront(fieldNames.findIndex((n) => /front$/i.test(n)));
-      pushBack(fieldNames.findIndex((n) => /^(back|verso)$/i.test(n)));
-      pushBack(fieldNames.findIndex((n) => /back$/i.test(n)));
+      // Strategy: if we can identify target vs native language fields,
+      // put target language on FRONT (what user sees first) regardless
+      // of what the Anki template says. This is "recognition" mode.
+      if (targetLangIdx !== -1 && nativeLangIdx !== -1) {
+        // Target language on front
+        pushFront(targetLangIdx);
+        // Add related target-language fields (sentences in target lang)
+        for (const i of findRelatedTargetFields(fieldNames, targetLangIdx)) pushFront(i);
+        // Native language + explanations on back
+        pushBack(nativeLangIdx);
+        for (const i of tmplBack) {
+          if (!frontIdxs.includes(i)) pushBack(i);
+        }
+      } else {
+        // Fall back to template-based extraction
+        for (const i of tmplFront) pushFront(i);
+        for (const i of tmplBack) pushBack(i);
+      }
 
-      // Lingo Llama: real content lives in sentence pairs (s1raw/s1trans …)
-      // and infocontent. llamafront/llamaback are populated only for intro
-      // and section-header notes, so fall back to these for the rest.
-      for (const i of allMatching(/^s\d+raw$/i)) pushFront(i);
-      for (const i of allMatching(/^s\d+trans$/i)) pushBack(i);
-      pushBack(fieldNames.findIndex((n) => /^infocontent$/i.test(n)));
+      // For Jlab-style decks: ListeningFront/ClozeFront are the real front content
+      const jlabFront = fieldNames.findIndex(n => /^jlab-listeningfront$/i.test(n));
+      const jlabKanji = fieldNames.findIndex(n => /^jlab-kanji$/i.test(n));
+      const otherFront = fieldNames.findIndex(n => /^other-front$/i.test(n));
+      const remarksFront = fieldNames.findIndex(n => /^remarksfr?ont$/i.test(n));
+      const remarksBack = fieldNames.findIndex(n => /^remarksback$/i.test(n));
 
-      // Template-derived
-      pushFront(firstFieldIdx(tmpl.qfmt, fieldNames, -1));
-      pushBack(firstFieldIdx(tmpl.afmt, fieldNames, frontIdxs[0] ?? -1));
+      if (jlabFront !== -1 || jlabKanji !== -1) {
+        // Jlab deck — override everything
+        frontIdxs.length = 0;
+        backIdxs.length = 0;
+        if (jlabKanji !== -1) pushFront(jlabKanji);
+        else if (otherFront !== -1) pushFront(otherFront);
+        if (jlabFront !== -1) pushFront(jlabFront);
+        if (remarksBack !== -1) pushBack(remarksBack);
+        if (remarksFront !== -1) pushBack(remarksFront);
+        const jlabRemarks = fieldNames.findIndex(n => /^jlab-remarks$/i.test(n));
+        if (jlabRemarks !== -1) pushBack(jlabRemarks);
+      }
 
-      // Last-resort defaults so we never end up with an empty list
-      pushFront(0);
-      pushBack(fieldNames.length > 1 ? 1 : 0);
+      // Phonetics deck detection: if fields are primarily pinyin/zhuyin/IPA
+      const pinyinIdx = fieldNames.findIndex(n => /^pinyin(\s*\d)?$/i.test(n));
+      const zhuyinIdx = fieldNames.findIndex(n => /^zhuyin(\s*\d)?$/i.test(n));
+      const ipaIdx = fieldNames.findIndex(n => /^ipa(\s*\d)?$/i.test(n));
 
-      result[id] = { frontIdxs, backIdxs };
+      if (pinyinIdx !== -1 && (zhuyinIdx !== -1 || ipaIdx !== -1)) {
+        // Phonetics/ear-training deck — pinyin on front, zhuyin+IPA on back
+        frontIdxs.length = 0;
+        backIdxs.length = 0;
+        pushFront(pinyinIdx);
+        if (zhuyinIdx !== -1) pushBack(zhuyinIdx);
+        if (ipaIdx !== -1) pushBack(ipaIdx);
+        // For minimal pair decks, add additional pinyin/zhuyin/IPA sets
+        fieldNames.forEach((n, i) => {
+          if (i === pinyinIdx || i === zhuyinIdx || i === ipaIdx) return;
+          if (/^pinyin\s*\d$/i.test(n)) pushFront(i);
+          if (/^(zhuyin|ipa)\s*\d$/i.test(n)) pushBack(i);
+        });
+      }
+
+      // Pronunciation hints
+      const pronounceIdxs: number[] = [];
+      const pronPatterns = [
+        /^(pinyin|reading|romaji|furigana|pronunciation|音标|ipa)$/i,
+        /pinyin|romaji|reading|hiragana|furigana/i,
+      ];
+      for (const pat of pronPatterns) {
+        const idx = fieldNames.findIndex((n, i) => pat.test(n) && !frontIdxs.includes(i) && !backIdxs.includes(i));
+        if (idx !== -1) { pronounceIdxs.push(idx); break; }
+      }
+
+      // Last-resort defaults
+      if (frontIdxs.length === 0) pushFront(0);
+      if (backIdxs.length === 0) pushBack(fieldNames.length > 1 ? 1 : 0);
+
+      result[id] = { frontIdxs, backIdxs, pronounceIdxs };
     }
   } catch {}
   return result;
 }
 
-function firstFieldIdx(template: string, fieldNames: string[], skipIdx: number): number {
-  for (const match of template.matchAll(/\{\{([^}#/^]+?)\}\}/g)) {
+function findRelatedTargetFields(fieldNames: string[], targetIdx: number): number[] {
+  const targetName = fieldNames[targetIdx].toLowerCase();
+  const related: number[] = [];
+  const SKIP = /^(audio|sound|image|img|sid|version|sequence|source|metadata)$/i;
+
+  // Find sentence fields in same language family
+  if (/russian|accented/i.test(targetName)) {
+    fieldNames.forEach((n, i) => {
+      if (i !== targetIdx && /^sentences?$/i.test(n) && !SKIP.test(n)) related.push(i);
+    });
+  }
+  if (/japanese|kanji|hiragana/i.test(targetName)) {
+    fieldNames.forEach((n, i) => {
+      if (i !== targetIdx && /kanji|hiragana|kana|^other-front$/i.test(n) && !SKIP.test(n)) related.push(i);
+    });
+  }
+  return related;
+}
+
+function allTemplateFieldIdxs(template: string, fieldNames: string[], skipIdx: number): number[] {
+  const result: number[] = [];
+  // Match {{FieldName}}, {{type:FieldName}}, {{furigana:FieldName}}, etc.
+  for (const match of template.matchAll(/\{\{(?:[^}#/^]*?:)?([^}#/^]+?)\}\}/g)) {
     const name = match[1].trim();
     if (name === 'FrontSide') continue;
     const idx = fieldNames.indexOf(name);
     if (idx === -1) continue;
     if (idx === skipIdx) continue;
-    if (/audio|sound|sid$/i.test(name)) continue;
-    return idx;
+    if (/^(audio|sound|image|img|sid)$/i.test(fieldNames[idx])) continue;
+    if (!result.includes(idx)) result.push(idx);
   }
-  return -1;
+  return result;
 }
 
 function pickFirstNonEmpty(fields: string[], idxs: number[]): string {
@@ -262,10 +358,21 @@ function pickFirstNonEmpty(fields: string[], idxs: number[]): string {
   return '';
 }
 
+function pickAndJoinBack(fields: string[], idxs: number[], maxParts: number = 2): string {
+  const parts: string[] = [];
+  for (const i of idxs) {
+    const v = stripHtml(fields[i] ?? '').trim();
+    if (v && parts.length < maxParts) parts.push(v);
+  }
+  return parts.join('\n\n');
+}
+
 // ─── HTML stripping ───────────────────────────────────────────────────────────
 
 function stripHtml(html: string): string {
   return html
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<\/li>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/\[sound:[^\]]*\]/g, '')
@@ -275,6 +382,10 @@ function stripHtml(html: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/\bEOL\b/g, '\n')
+    .replace(/\bMOS\b/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/  +/g, ' ')
     .trim();
 }
 
