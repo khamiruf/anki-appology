@@ -10,16 +10,22 @@ export interface AnkiDbReader {
 export async function openAnkiDb(
   bytes: Uint8Array
 ): Promise<{ db: AnkiDbReader; cleanup: () => Promise<void> }> {
-  const tmpPath = `${FileSystem.cacheDirectory}anki_import_${Date.now()}.db`;
+  const name = `anki_import_${Date.now()}.db`;
+  const writeUri = `${FileSystem.cacheDirectory}${name}`;
 
-  await FileSystem.writeAsStringAsync(tmpPath, uint8ArrayToBase64(bytes), {
+  await FileSystem.writeAsStringAsync(writeUri, uint8ArrayToBase64(bytes), {
     encoding: FileSystem.EncodingType.Base64,
   });
 
-  // FileSystem URIs contain URL-encoded chars; SQLite C lib needs decoded plain path
-  const db = await SQLite.openDatabaseAsync(
-    decodeURIComponent(tmpPath.replace(/^file:\/\//, ''))
+  // expo-sqlite joins (directory, databaseName) via createDatabasePath, which
+  // strips any leading slash off databaseName. Passing an absolute path as the
+  // name re-roots it under defaultDatabaseDirectory, so it opens an empty DB
+  // elsewhere → "no such table: notes". Pass filename + directory separately.
+  // FileSystem URIs are URL-encoded; the SQLite C lib needs a decoded path.
+  const directory = decodeURIComponent(
+    (FileSystem.cacheDirectory ?? '').replace(/^file:\/\//, '')
   );
+  const db = await SQLite.openDatabaseAsync(name, undefined, directory);
 
   return {
     db: {
@@ -28,13 +34,18 @@ export async function openAnkiDb(
       closeAsync: () => db.closeAsync(),
     },
     cleanup: async () => {
-      await FileSystem.deleteAsync(tmpPath, { idempotent: true });
+      await FileSystem.deleteAsync(writeUri, { idempotent: true });
     },
   };
 }
 
+// Chunked base64 — per-byte string concat is O(n²) on Hermes and chokes on
+// large decks (50k+ notes = tens of MB). Encode in 32 KB slices instead.
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
+  }
   return btoa(binary);
 }

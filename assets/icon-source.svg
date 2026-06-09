@@ -1,0 +1,35 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2D6A4F"/>
+      <stop offset="1" stop-color="#1B4D38"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1" >
+      <stop offset="0" stop-color="#FFFFFE"/>
+      <stop offset="1" stop-color="#F4F1EC"/>
+    </linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="30" flood-color="#0E2A1E" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- full-bleed brand background -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <!-- back card (the "answer" behind) -->
+  <g transform="rotate(-9 512 512)">
+    <rect x="262" y="212" width="500" height="600" rx="46" fill="#DfeAe2" opacity="0.55"/>
+  </g>
+
+  <!-- front flashcard -->
+  <g transform="rotate(4 512 512)" filter="url(#sh)">
+    <rect x="252" y="202" width="520" height="620" rx="48" fill="url(#card)"/>
+    <!-- serif A -->
+    <text x="512" y="600" font-family="Georgia, 'Times New Roman', serif"
+          font-size="440" font-weight="700" fill="#2D6A4F"
+          text-anchor="middle">A</text>
+    <!-- answer lines hint -->
+    <rect x="372" y="672" width="280" height="20" rx="10" fill="#2D6A4F" opacity="0.18"/>
+    <rect x="412" y="712" width="200" height="20" rx="10" fill="#2D6A4F" opacity="0.12"/>
+  </g>
+</svg>

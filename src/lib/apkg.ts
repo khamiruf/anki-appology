@@ -12,6 +12,7 @@
  *            single-SyncAccessHandle limitation on web OPFS)
  */
 import JSZip from 'jszip';
+import { decompress as zstdDecompress } from 'fzstd';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { openAnkiDb } from './ankiDbReader';
@@ -71,10 +72,28 @@ async function _import(
 ): Promise<{ deckId: string; cardCount: number }> {
   const zip = await JSZip.loadAsync(apkgBytes);
 
-  const dbFile = zip.file('collection.anki21') ?? zip.file('collection.anki2');
-  if (!dbFile) throw new Error('Invalid .apkg: no collection.anki2(1) found');
+  // Anki package formats, newest first:
+  //   collection.anki21b — zstd-compressed SQLite (Anki ≥ 2.1.50)
+  //   collection.anki21  — plain SQLite (Anki 2.1.x)
+  //   collection.anki2   — legacy SQLite. In new exports this is only a near-
+  //                        empty STUB for old Anki, so it MUST be last.
+  const dbFile =
+    zip.file('collection.anki21b') ??
+    zip.file('collection.anki21') ??
+    zip.file('collection.anki2');
+  if (!dbFile) throw new Error('Invalid .apkg: no collection database found');
 
-  const dbBytes = await dbFile.async('uint8array');
+  let dbBytes = await dbFile.async('uint8array');
+
+  // Detect zstd by magic (0x28 B5 2F FD) rather than filename, then inflate
+  // to a raw SQLite image expo-sqlite / sql.js can open.
+  if (
+    dbBytes.length >= 4 &&
+    dbBytes[0] === 0x28 && dbBytes[1] === 0xb5 &&
+    dbBytes[2] === 0x2f && dbBytes[3] === 0xfd
+  ) {
+    dbBytes = zstdDecompress(dbBytes);
+  }
   const { db: importDb, cleanup } = await openAnkiDb(dbBytes);
   const appDb = await getDb();
 
@@ -189,163 +208,122 @@ async function resolveDeckName(
 
 // ─── Model field mapping ──────────────────────────────────────────────────────
 
-interface AnkiModelField { name: string }
-interface AnkiModelTemplate { qfmt: string; afmt: string }
-interface AnkiModel { flds: AnkiModelField[]; tmpls: AnkiModelTemplate[] }
+interface FieldMap { frontIdxs: number[]; backIdxs: number[]; pronounceIdxs: number[] }
 
-async function buildModelFieldMap(
-  importDb: { getFirstAsync<T>(sql: string): Promise<T | null> }
-): Promise<Record<string, { frontIdxs: number[]; backIdxs: number[]; pronounceIdxs: number[] }>> {
-  const result: Record<string, { frontIdxs: number[]; backIdxs: number[]; pronounceIdxs: number[] }> = {};
+// Anki templates disagree across decks on which side is "front", so we ignore
+// them and enforce ONE direction: the language being studied on the front,
+// English on the back. Detection is by actual note CONTENT script (Cyrillic /
+// CJK = foreign → front) with name hints for Latin-vs-Latin decks (German).
+
+const CJK_SCRIPT = /[　-鿿豈-﫿\u{20000}-\u{2FA1F}]/u;
+const CYRILLIC_SCRIPT = /[Ѐ-ԯ]/;
+function scriptOf(text: string): 'latin' | 'cyrillic' | 'cjk' {
+  if (CJK_SCRIPT.test(text)) return 'cjk';
+  if (CYRILLIC_SCRIPT.test(text)) return 'cyrillic';
+  return 'latin';
+}
+
+// Field-name heuristics: structural/non-text fields to ignore, pronunciation
+// readings to pull aside, and which side a Latin field belongs to.
+const FIELD_SKIP = /audio|sound|image|img|^id$|sid|version|sequence|source|metadata|iknow|button|original.?order|length|^tag$|note ?id|language ?code|disclaimer|attribution|^formen$|reference|questionlink|^cases$|conjugation|declension|frequency|verb_type|infotype|infolabel/i;
+const FIELD_PRON = /pinyin|romaji|furigana|^reading$|zhuyin|^ipa$|音标/i;
+const FIELD_EN = /english|\(english\)|^en[_ ]|_en$|_e$|^base_e$|wort_en|translat|(^|[_ ])tra$|meaning|gloss|^answer$|^s\d+e$/i;
+
+// Returns trimmed text only if the field carries real content (not empty,
+// pure number/punctuation, or a bare URL).
+function contentText(html: string): string | null {
+  const t = stripHtml(html);
+  if (!t) return null;
+  if (/^[\d\s.,;:!?'"()\-]+$/.test(t)) return null;
+  if (/^https?:\/\//.test(t)) return null;
+  return t;
+}
+
+async function buildModelFieldMap(importDb: {
+  getFirstAsync<T>(sql: string): Promise<T | null>;
+  getAllAsync<T>(sql: string): Promise<T[]>;
+}): Promise<Record<string, FieldMap>> {
+  const result: Record<string, FieldMap> = {};
+  let models: Record<string, { flds: { name: string }[] }>;
   try {
     const col = await importDb.getFirstAsync<{ models: string }>('SELECT models FROM col LIMIT 1');
     if (!col?.models) return result;
-    const models: Record<string, AnkiModel> = JSON.parse(col.models);
-    for (const [id, model] of Object.entries(models)) {
+    models = JSON.parse(col.models);
+  } catch {
+    return result;
+  }
+
+  for (const [mid, model] of Object.entries(models)) {
+    try {
       const fieldNames = model.flds.map((f) => f.name);
-      const tmpl = model.tmpls[0];
-      if (!tmpl) continue;
+      const n = fieldNames.length;
 
-      const SKIP_FIELDS = /^(audio|sound|image|img|sid|version|sequence|source|metadata|type of sound|card name)/i;
-      const SKIP_CONTENT_FIELDS = /audio|sound|image|img/i;
-      const isSkippable = (idx: number) =>
-        SKIP_FIELDS.test(fieldNames[idx]) || SKIP_CONTENT_FIELDS.test(fieldNames[idx]);
+      // Sample notes to learn each field's dominant script + whether it holds content.
+      let samples: { flds: string }[] = [];
+      try {
+        samples = await importDb.getAllAsync<{ flds: string }>(
+          `SELECT flds FROM notes WHERE mid = ${mid} LIMIT 25`
+        );
+      } catch {}
 
-      // Extract fields referenced in templates (primary source of truth)
-      const tmplFront = allTemplateFieldIdxs(tmpl.qfmt, fieldNames, -1).filter(i => !isSkippable(i));
-      const tmplBackRaw = allTemplateFieldIdxs(tmpl.afmt, fieldNames, -1).filter(i => !isSkippable(i));
-      const tmplBack = tmplBackRaw.filter(i => !tmplFront.includes(i));
-
-      // Detect target-language fields (the language being studied)
-      const targetLangIdx = fieldNames.findIndex((n) =>
-        /^(russian|japanese|chinese|korean|german|french|spanish|arabic|hindi|kanji|hiragana|kana)/i.test(n) ||
-        /accented|sentence[s]?$|^jlab-kanji$|^jlab-hiragana$/i.test(n)
-      );
-
-      // Detect native/explanation fields
-      const nativeLangIdx = fieldNames.findIndex((n) =>
-        /^(english|translation|meaning|definition|gloss|answer)$/i.test(n)
-      );
-
-      const frontIdxs: number[] = [];
-      const backIdxs: number[] = [];
-      const pushFront = (idx: number) => {
-        if (idx !== -1 && !frontIdxs.includes(idx) && !isSkippable(idx)) frontIdxs.push(idx);
-      };
-      const pushBack = (idx: number) => {
-        if (idx !== -1 && !backIdxs.includes(idx) && !isSkippable(idx)) backIdxs.push(idx);
-      };
-
-      // Strategy: if we can identify target vs native language fields,
-      // put target language on FRONT (what user sees first) regardless
-      // of what the Anki template says. This is "recognition" mode.
-      if (targetLangIdx !== -1 && nativeLangIdx !== -1) {
-        // Target language on front
-        pushFront(targetLangIdx);
-        // Add related target-language fields (sentences in target lang)
-        for (const i of findRelatedTargetFields(fieldNames, targetLangIdx)) pushFront(i);
-        // Native language + explanations on back
-        pushBack(nativeLangIdx);
-        for (const i of tmplBack) {
-          if (!frontIdxs.includes(i)) pushBack(i);
+      const vote = Array.from({ length: n }, () => ({ cjk: 0, cyrillic: 0, latin: 0, content: 0 }));
+      for (const s of samples) {
+        const parts = s.flds.split('\x1f');
+        for (let i = 0; i < n; i++) {
+          const t = contentText(parts[i] ?? '');
+          if (!t) continue;
+          vote[i].content++;
+          vote[i][scriptOf(t)]++;
         }
+      }
+
+      const isContent = (i: number) => vote[i].content > 0 && !FIELD_SKIP.test(fieldNames[i]);
+      const fieldScript = (i: number): 'latin' | 'cyrillic' | 'cjk' => {
+        const v = vote[i];
+        if (v.cjk >= v.cyrillic && v.cjk >= v.latin && v.cjk > 0) return 'cjk';
+        if (v.cyrillic >= v.latin && v.cyrillic > 0) return 'cyrillic';
+        return 'latin';
+      };
+
+      const allIdx = Array.from({ length: n }, (_, i) => i);
+      const content = allIdx.filter(isContent);
+      const pronounceIdxs = content.filter(
+        (i) => FIELD_PRON.test(fieldNames[i]) && !/accented/i.test(fieldNames[i])
+      );
+      const core = content.filter((i) => !pronounceIdxs.includes(i));
+
+      // Target = the non-Latin script present in this notetype's content.
+      const targetScript = core.some((i) => fieldScript(i) === 'cyrillic')
+        ? 'cyrillic'
+        : core.some((i) => fieldScript(i) === 'cjk')
+          ? 'cjk'
+          : 'latin';
+
+      let frontIdxs: number[];
+      let backIdxs: number[];
+      if (targetScript !== 'latin') {
+        // Foreign script on front, Latin (English / translation) on back.
+        frontIdxs = core.filter((i) => fieldScript(i) === targetScript);
+        backIdxs = core.filter((i) => fieldScript(i) !== targetScript);
       } else {
-        // Fall back to template-based extraction
-        for (const i of tmplFront) pushFront(i);
-        for (const i of tmplBack) pushBack(i);
+        // Latin vs Latin (e.g. German↔English) — split by name hints.
+        backIdxs = core.filter((i) => FIELD_EN.test(fieldNames[i]));
+        frontIdxs = core.filter((i) => !backIdxs.includes(i));
+        if (frontIdxs.length === 0 || backIdxs.length === 0) {
+          frontIdxs = core.slice(0, 1);
+          backIdxs = core.slice(1);
+        }
       }
 
-      // For Jlab-style decks: ListeningFront/ClozeFront are the real front content
-      const jlabFront = fieldNames.findIndex(n => /^jlab-listeningfront$/i.test(n));
-      const jlabKanji = fieldNames.findIndex(n => /^jlab-kanji$/i.test(n));
-      const otherFront = fieldNames.findIndex(n => /^other-front$/i.test(n));
-      const remarksFront = fieldNames.findIndex(n => /^remarksfr?ont$/i.test(n));
-      const remarksBack = fieldNames.findIndex(n => /^remarksback$/i.test(n));
+      if (frontIdxs.length === 0) frontIdxs = core.slice(0, 1);
+      if (backIdxs.length === 0) backIdxs = core.filter((i) => !frontIdxs.includes(i));
+      if (frontIdxs.length === 0) frontIdxs = [0];
+      if (backIdxs.length === 0) backIdxs = [n > 1 ? 1 : 0];
 
-      if (jlabFront !== -1 || jlabKanji !== -1) {
-        // Jlab deck — override everything
-        frontIdxs.length = 0;
-        backIdxs.length = 0;
-        if (jlabKanji !== -1) pushFront(jlabKanji);
-        else if (otherFront !== -1) pushFront(otherFront);
-        if (jlabFront !== -1) pushFront(jlabFront);
-        if (remarksBack !== -1) pushBack(remarksBack);
-        if (remarksFront !== -1) pushBack(remarksFront);
-        const jlabRemarks = fieldNames.findIndex(n => /^jlab-remarks$/i.test(n));
-        if (jlabRemarks !== -1) pushBack(jlabRemarks);
-      }
-
-      // Phonetics deck detection: if fields are primarily pinyin/zhuyin/IPA
-      const pinyinIdx = fieldNames.findIndex(n => /^pinyin(\s*\d)?$/i.test(n));
-      const zhuyinIdx = fieldNames.findIndex(n => /^zhuyin(\s*\d)?$/i.test(n));
-      const ipaIdx = fieldNames.findIndex(n => /^ipa(\s*\d)?$/i.test(n));
-
-      if (pinyinIdx !== -1 && (zhuyinIdx !== -1 || ipaIdx !== -1)) {
-        // Phonetics/ear-training deck — pinyin on front, zhuyin+IPA on back
-        frontIdxs.length = 0;
-        backIdxs.length = 0;
-        pushFront(pinyinIdx);
-        if (zhuyinIdx !== -1) pushBack(zhuyinIdx);
-        if (ipaIdx !== -1) pushBack(ipaIdx);
-        // For minimal pair decks, add additional pinyin/zhuyin/IPA sets
-        fieldNames.forEach((n, i) => {
-          if (i === pinyinIdx || i === zhuyinIdx || i === ipaIdx) return;
-          if (/^pinyin\s*\d$/i.test(n)) pushFront(i);
-          if (/^(zhuyin|ipa)\s*\d$/i.test(n)) pushBack(i);
-        });
-      }
-
-      // Pronunciation hints
-      const pronounceIdxs: number[] = [];
-      const pronPatterns = [
-        /^(pinyin|reading|romaji|furigana|pronunciation|音标|ipa)$/i,
-        /pinyin|romaji|reading|hiragana|furigana/i,
-      ];
-      for (const pat of pronPatterns) {
-        const idx = fieldNames.findIndex((n, i) => pat.test(n) && !frontIdxs.includes(i) && !backIdxs.includes(i));
-        if (idx !== -1) { pronounceIdxs.push(idx); break; }
-      }
-
-      // Last-resort defaults
-      if (frontIdxs.length === 0) pushFront(0);
-      if (backIdxs.length === 0) pushBack(fieldNames.length > 1 ? 1 : 0);
-
-      result[id] = { frontIdxs, backIdxs, pronounceIdxs };
+      result[mid] = { frontIdxs, backIdxs, pronounceIdxs };
+    } catch {
+      result[mid] = { frontIdxs: [0], backIdxs: [1], pronounceIdxs: [] };
     }
-  } catch {}
-  return result;
-}
-
-function findRelatedTargetFields(fieldNames: string[], targetIdx: number): number[] {
-  const targetName = fieldNames[targetIdx].toLowerCase();
-  const related: number[] = [];
-  const SKIP = /^(audio|sound|image|img|sid|version|sequence|source|metadata)$/i;
-
-  // Find sentence fields in same language family
-  if (/russian|accented/i.test(targetName)) {
-    fieldNames.forEach((n, i) => {
-      if (i !== targetIdx && /^sentences?$/i.test(n) && !SKIP.test(n)) related.push(i);
-    });
-  }
-  if (/japanese|kanji|hiragana/i.test(targetName)) {
-    fieldNames.forEach((n, i) => {
-      if (i !== targetIdx && /kanji|hiragana|kana|^other-front$/i.test(n) && !SKIP.test(n)) related.push(i);
-    });
-  }
-  return related;
-}
-
-function allTemplateFieldIdxs(template: string, fieldNames: string[], skipIdx: number): number[] {
-  const result: number[] = [];
-  // Match {{FieldName}}, {{type:FieldName}}, {{furigana:FieldName}}, etc.
-  for (const match of template.matchAll(/\{\{(?:[^}#/^]*?:)?([^}#/^]+?)\}\}/g)) {
-    const name = match[1].trim();
-    if (name === 'FrontSide') continue;
-    const idx = fieldNames.indexOf(name);
-    if (idx === -1) continue;
-    if (idx === skipIdx) continue;
-    if (/^(audio|sound|image|img|sid)$/i.test(fieldNames[idx])) continue;
-    if (!result.includes(idx)) result.push(idx);
   }
   return result;
 }
